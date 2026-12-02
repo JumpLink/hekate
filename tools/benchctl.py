@@ -24,7 +24,15 @@ def find_device(timeout_ms):
     dev = usb.core.find(idVendor=VID, idProduct=PID)
     if dev is None:
         sys.exit("benchctl: no bench control device (%04x:%04x) found" % (VID, PID))
-    dev.set_configuration()
+    # The host's kernel already selected configuration 1 at enumeration.
+    # A second SET_CONFIGURATION resets the gadget's endpoints and drops the
+    # pending bulk read, so only send it when nothing is configured.
+    try:
+        configured = dev.get_active_configuration() is not None
+    except usb.core.USBError:
+        configured = False
+    if not configured:
+        dev.set_configuration()
     return dev
 
 
