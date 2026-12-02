@@ -1,6 +1,7 @@
 /*
  * Copyright (c) 2018 naehrwert
  * Copyright (c) 2018-2026 CTCaer
+ * Copyright (c) 2026 JumpLink
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -22,6 +23,7 @@
 #include "gui.h"
 #include "gui_tools.h"
 #include "gui_tools_partition_manager.h"
+#include "gui_benchctl.h"
 #include "gui_emmc_tools.h"
 #include "fe_emummc_tools.h"
 #include "../config.h"
@@ -208,7 +210,12 @@ static lv_res_t _create_mbox_hid(usb_ctxt_t *usbs)
 	lv_obj_align(mbox, NULL, LV_ALIGN_CENTER, 0, 0);
 	lv_obj_set_top(mbox, true);
 
+	// The gadget needs the USB controller exclusively.
+	benchctl_stop();
+
 	usb_device_gadget_hid(usbs);
+
+	benchctl_resume();
 
 	lv_mbox_add_btns(mbox, mbox_btn_map, nyx_mbox_action);
 
@@ -305,7 +312,12 @@ static lv_res_t _create_mbox_ums(usb_ctxt_t *usbs)
 	// Dim backlight.
 	display_backlight_brightness(20, 1000);
 
+	// The gadget needs the USB controller exclusively.
+	benchctl_stop();
+
 	usb_device_gadget_ums(usbs);
+
+	benchctl_resume();
 
 	// Restore backlight.
 	display_backlight_brightness(h_cfg.backlight - 20, 1000);

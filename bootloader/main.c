@@ -2,6 +2,7 @@
  * Copyright (c) 2018 naehrwert
  *
  * Copyright (c) 2018-2026 CTCaer
+ * Copyright (c) 2026 JumpLink
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -784,6 +785,8 @@ static void _auto_launch()
 						h_cfg.updater2p   = atoi(kv->val);
 					else if (!strcmp("bootprotect",   kv->key))
 						h_cfg.bootprotect = atoi(kv->val);
+					else if (!strcmp("bench_control", kv->key))
+						h_cfg.bench_control = atoi(kv->val);
 				}
 				boot_entry_id++;
 

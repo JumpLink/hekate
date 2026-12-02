@@ -2,6 +2,7 @@
  * Copyright (c) 2018 naehrwert
  *
  * Copyright (c) 2018-2026 CTCaer
+ * Copyright (c) 2026 JumpLink
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -29,6 +30,7 @@
 
 #include "frontend/fe_emmc_tools.h"
 #include "frontend/gui.h"
+#include "frontend/gui_benchctl.h"
 
 nyx_config n_cfg;
 hekate_config h_cfg;
@@ -142,6 +144,8 @@ lv_res_t launch_payload(lv_obj_t *list)
 		goto out;
 	}
 
+	benchctl_stop();
+
 	sd_end();
 
 	// Copy the payload to our chosen address.
@@ -203,6 +207,8 @@ static void _load_saved_configuration()
 					h_cfg.updater2p   = atoi(kv->val);
 				else if (!strcmp("bootprotect", kv->key))
 					h_cfg.bootprotect = atoi(kv->val);
+				else if (!strcmp("bench_control", kv->key))
+					h_cfg.bench_control = atoi(kv->val);
 			}
 
 			break;

@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2018-2025 CTCaer
+ * Copyright (c) 2026 JumpLink
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -33,6 +34,7 @@ typedef struct _hekate_config
 	u32 autonogc;
 	u32 updater2p;
 	u32 bootprotect;
+	u32 bench_control;
 	// Global temporary config.
 	bool t210b01;
 	bool devmode;

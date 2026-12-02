@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2018-2026 CTCaer
+ * Copyright (c) 2026 JumpLink
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -23,6 +24,7 @@
 #include "gui_tools.h"
 #include "gui_info.h"
 #include "gui_options.h"
+#include "gui_benchctl.h"
 #include <libs/lvgl/lv_themes/lv_theme_hekate.h>
 #include <libs/lvgl/lvgl.h>
 #include "../gfx/logos-gui.h"
@@ -910,6 +912,8 @@ static void _launch_hos(u8 autoboot, u8 autoboot_list)
 
 	void (*main_ptr)() = (void *)nyx_str->hekate;
 
+	benchctl_stop();
+
 	sd_end();
 
 	hw_deinit(false);
@@ -944,6 +948,8 @@ void reload_nyx(lv_obj_t *obj, bool force)
 	b_cfg->extra_cfg = 0;
 
 	void (*main_ptr)() = (void *)nyx_str->hekate;
+
+	benchctl_stop();
 
 	sd_end();
 
@@ -2446,6 +2452,9 @@ static void _nyx_main_menu(lv_theme_t * th)
 	lv_task_ready(system_tasks.task.status_bar);
 
 	lv_task_create(_check_sd_card_removed, 2000, LV_TASK_PRIO_LOWEST, NULL);
+
+	// USB bench control, only if enabled in hekate_ipl.ini.
+	benchctl_init();
 
 	task_emmc_errors = lv_task_create(_nyx_emmc_issues_warning, 2000, LV_TASK_PRIO_LOWEST, NULL);
 	lv_task_ready(task_emmc_errors);
