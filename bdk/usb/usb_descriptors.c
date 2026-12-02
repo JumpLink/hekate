@@ -598,9 +598,9 @@ static usb_cfg_simple_descr_t usb_other_speed_config_descriptor_bench =
 
 static u8 usb_vendor_string_descriptor_bench[32] =
 {
-	26, 0x03,
+	28, 0x03,
 	'N', 0, 'y', 0, 'x', 0, ' ', 0, 'U', 0, 'S', 0, 'B', 0, ' ', 0,
-	'B', 0, 'e', 0, 'n', 0, 'c', 0
+	'B', 0, 'e', 0, 'n', 0, 'c', 0, 'h', 0
 };
 
 static u8 usb_product_string_descriptor_bench[22] =
