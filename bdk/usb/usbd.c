@@ -2,6 +2,7 @@
  * Enhanced USB Device (EDCI) driver for Tegra X1
  *
  * Copyright (c) 2019-2025 CTCaer
+ * Copyright (c) 2026 JumpLink
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -117,6 +118,7 @@ extern u32 hid_report_descriptor_touch_size;
 extern usb_desc_t usb_gadget_hid_jc_descriptors;
 extern usb_desc_t usb_gadget_hid_touch_descriptors;
 extern usb_desc_t usb_gadget_ums_descriptors;
+extern usb_desc_t usb_gadget_bench_descriptors;
 
 usbd_t *usbdaemon;
 
@@ -520,7 +522,7 @@ static void _usbd_initialize_ep_ctrl(u32 endpoint)
 	{
 		u32 endpoint_type = usbd_otg->regs->endptctrl[actual_ep] & ~USB2D_ENDPTCTRL_TX_EP_TYPE_MASK;
 		if (actual_ep)
-			endpoint_type |= usbd_otg->gadget ? USB2D_ENDPTCTRL_TX_EP_TYPE_INTR : USB2D_ENDPTCTRL_TX_EP_TYPE_BULK;
+			endpoint_type |= USB_GADGET_IS_HID(usbd_otg->gadget) ? USB2D_ENDPTCTRL_TX_EP_TYPE_INTR : USB2D_ENDPTCTRL_TX_EP_TYPE_BULK;
 		else
 			endpoint_type |= USB2D_ENDPTCTRL_TX_EP_TYPE_CTRL;
 
@@ -537,7 +539,7 @@ static void _usbd_initialize_ep_ctrl(u32 endpoint)
 	{
 		u32 endpoint_type = usbd_otg->regs->endptctrl[actual_ep] & ~USB2D_ENDPTCTRL_RX_EP_TYPE_MASK;
 		if (actual_ep)
-			endpoint_type |= usbd_otg->gadget ? USB2D_ENDPTCTRL_RX_EP_TYPE_INTR : USB2D_ENDPTCTRL_RX_EP_TYPE_BULK;
+			endpoint_type |= USB_GADGET_IS_HID(usbd_otg->gadget) ? USB2D_ENDPTCTRL_RX_EP_TYPE_INTR : USB2D_ENDPTCTRL_RX_EP_TYPE_BULK;
 		else
 			endpoint_type |= USB2D_ENDPTCTRL_RX_EP_TYPE_CTRL;
 
@@ -969,7 +971,7 @@ static void _usbd_handle_get_descriptor(bool *transmit_data, void **desc, int *s
 		return;
 		}
 	case USB_DESCRIPTOR_CONFIGURATION:
-		if (usbd_otg->gadget == USB_GADGET_UMS)
+		if (USB_GADGET_IS_BULK(usbd_otg->gadget))
 		{
 			if (usbd_otg->port_speed == USB_HIGH_SPEED) // High speed. 512 bytes.
 			{
@@ -1227,7 +1229,7 @@ static int _usbd_handle_ep0_control_transfer()
 			memset(desc, 0, _wLength);
 			size = _wLength;
 		}
-		else if (_bRequest == USB_REQUEST_GET_DESCRIPTOR && (_wValue >> 8) == USB_DESCRIPTOR_HID_REPORT && usbd_otg->gadget >= USB_GADGET_HID_GAMEPAD)
+		else if (_bRequest == USB_REQUEST_GET_DESCRIPTOR && (_wValue >> 8) == USB_DESCRIPTOR_HID_REPORT && USB_GADGET_IS_HID(usbd_otg->gadget))
 		{
 			if (usbd_otg->gadget == USB_GADGET_HID_GAMEPAD)
 			{
@@ -1344,6 +1346,70 @@ out:
 	return res;
 }
 
+static void _usbd_set_gadget(usb_gadget_type gadget)
+{
+	switch (gadget)
+	{
+	case USB_GADGET_UMS:
+		usbd_otg->desc = &usb_gadget_ums_descriptors;
+		break;
+	case USB_GADGET_HID_GAMEPAD:
+		usbd_otg->desc = &usb_gadget_hid_jc_descriptors;
+		break;
+	case USB_GADGET_HID_TOUCHPAD:
+		usbd_otg->desc = &usb_gadget_hid_touch_descriptors;
+		break;
+	case USB_GADGET_BENCH:
+		usbd_otg->desc = &usb_gadget_bench_descriptors;
+		break;
+	}
+
+	usbd_otg->gadget = gadget;
+}
+
+// Handles one round of controller events. Returns USB_RES_PENDING until the host configured the device.
+static int _usbd_ep0_service()
+{
+	u32 usb_status_irqs = usbd_otg->regs->usbsts;
+
+	// Clear all interrupt statuses.
+	usbd_otg->regs->usbsts = usb_status_irqs;
+
+	// Check if a reset was received.
+	if (usb_status_irqs & USB2D_USBSTS_URI)
+	{
+		//_disable_usb_wdt4();
+
+		// Clear all device addresses, enabled setup requests, transmit events and flush all endpoints.
+		usbd_otg->regs->periodiclistbase = 0;
+		usbd_otg->regs->endptsetupstat   = usbd_otg->regs->endptsetupstat;
+		usbd_otg->regs->endptcomplete    = usbd_otg->regs->endptcomplete;
+		usbd_flush_endpoint(USB_EP_ALL);
+
+		// The host must configure the device again.
+		usbd_otg->configuration_set = false;
+	}
+
+	// Check if port change happened.
+	if (usb_status_irqs & USB2D_USBSTS_PCI)
+		usbd_otg->port_speed = (usbd_otg->regs->hostpc1_devlc & USB2D_HOSTPC1_DEVLC_PSPD_MASK) >> 25;
+
+	// Acknowledge setup request for EP0 and copy its configuration.
+	u32 ep0_setup_req = usbd_otg->regs->endptsetupstat;
+	if (ep0_setup_req & 1)
+	{
+		usbd_otg->regs->endptsetupstat = ep0_setup_req;
+		memcpy(&usbd_otg->control_setup, (void *)usbdaemon->qhs->setup, 8);
+		if (_usbd_handle_ep0_control_transfer())
+			return USB_ERROR_TIMEOUT;
+	}
+
+	if (usbd_otg->configuration_set)
+		return USB_RES_OK;
+
+	return USB_RES_PENDING;
+}
+
 static int _usbd_ep0_initialize()
 {
 	bool enter = false;
@@ -1366,38 +1432,9 @@ static int _usbd_ep0_initialize()
 		u32 timer = get_tmr_ms() + 90000;
 		while (true)
 		{
-			u32 usb_status_irqs = usbd_otg->regs->usbsts;
-
-			// Clear all interrupt statuses.
-			usbd_otg->regs->usbsts = usb_status_irqs;
-
-			// Check if a reset was received.
-			if (usb_status_irqs & USB2D_USBSTS_URI)
-			{
-				//_disable_usb_wdt4();
-
-				// Clear all device addresses, enabled setup requests, transmit events and flush all endpoints.
-				usbd_otg->regs->periodiclistbase = 0;
-				usbd_otg->regs->endptsetupstat   = usbd_otg->regs->endptsetupstat;
-				usbd_otg->regs->endptcomplete    = usbd_otg->regs->endptcomplete;
-				usbd_flush_endpoint(USB_EP_ALL);
-			}
-
-			// Check if port change happened.
-			if (usb_status_irqs & USB2D_USBSTS_PCI)
-				usbd_otg->port_speed = (usbd_otg->regs->hostpc1_devlc & USB2D_HOSTPC1_DEVLC_PSPD_MASK) >> 25;
-
-			// Acknowledge setup request for EP0 and copy its configuration.
-			u32 ep0_setup_req = usbd_otg->regs->endptsetupstat;
-			if (ep0_setup_req & 1)
-			{
-				usbd_otg->regs->endptsetupstat = ep0_setup_req;
-				memcpy(&usbd_otg->control_setup, (void *)usbdaemon->qhs->setup, 8);
-				if (_usbd_handle_ep0_control_transfer())
-					break;
-			}
-			if (usbd_otg->configuration_set)
-				return USB_RES_OK;
+			int res = _usbd_ep0_service();
+			if (res != USB_RES_PENDING)
+				return res;
 
 			if (timer < get_tmr_ms() || btn_read_vol() == (BTN_VOL_UP | BTN_VOL_DOWN))
 				return USB_ERROR_USER_ABORT;
@@ -1409,22 +1446,34 @@ static int _usbd_ep0_initialize()
 
 int usb_device_enumerate(usb_gadget_type gadget)
 {
-	switch (gadget)
-	{
-	case USB_GADGET_UMS:
-		usbd_otg->desc = &usb_gadget_ums_descriptors;
-		break;
-	case USB_GADGET_HID_GAMEPAD:
-		usbd_otg->desc = &usb_gadget_hid_jc_descriptors;
-		break;
-	case USB_GADGET_HID_TOUCHPAD:
-		usbd_otg->desc = &usb_gadget_hid_touch_descriptors;
-		break;
-	}
-
-	usbd_otg->gadget = gadget;
+	_usbd_set_gadget(gadget);
 
 	return _usbd_ep0_initialize();
+}
+
+// Non-blocking enumeration: attaches to the bus and returns. Call usb_device_enumerate_poll() afterwards.
+int usb_device_enumerate_begin(usb_gadget_type gadget)
+{
+	_usbd_set_gadget(gadget);
+
+	if (!usbd_otg->configuration_set)
+	{
+		usbdaemon->qhs = (volatile dQH_t *)USB2_QH_USB2D_QH_EP_BASE;
+
+		if (_usbd_initialize_ep0())
+			return USB_ERROR_INIT;
+	}
+
+	usbd_otg->configuration_set = false;
+	usbd_otg->max_lun_set = false;
+
+	return USB_RES_OK;
+}
+
+// Returns USB_RES_OK while configured, USB_RES_PENDING when the host has not (re)configured the device yet.
+int usb_device_enumerate_poll()
+{
+	return _usbd_ep0_service();
 }
 
 int usbd_handle_ep0_ctrl_setup(u32 *data)
@@ -1594,6 +1643,27 @@ int usb_device_ep1_in_writing_finish(u32 *pending_bytes, u32 sync_timeout)
 	return USB_ERROR_XFER_ERROR;
 }
 
+int usb_device_ep1_poll(usb_dir_t dir, u32 *bytes)
+{
+	usb_ep_status_t ep_status = _usbd_get_ep1_status(dir);
+
+	if (ep_status == USB_EP_STATUS_ACTIVE)
+		return USB_RES_PENDING;
+
+	if (ep_status != USB_EP_STATUS_IDLE)
+		return (ep_status == USB_EP_STATUS_DISABLED) ? USB2_ERROR_XFER_EP_DISABLED : USB_ERROR_XFER_ERROR;
+
+	if (dir == USB_DIR_OUT)
+	{
+		*bytes = _usbd_get_ep1_out_bytes_read();
+		bpmp_mmu_maintenance(BPMP_MMU_MAINT_INVALID_WAY, false);
+	}
+	else
+		*bytes = _usbd_get_ep1_in_bytes_written();
+
+	return USB_RES_OK;
+}
+
 bool usb_device_get_suspended()
 {
 	bool suspended = (usbd_otg->regs->portsc1 & USB2D_PORTSC1_SUSP) == USB2D_PORTSC1_SUSP;
@@ -1651,6 +1721,8 @@ void usb_device_get_ops(usb_ops_t *ops)
 	ops->usbd_end                          = usbd_end;
 	ops->usb_device_init                   = usb_device_init;
 	ops->usb_device_enumerate              = usb_device_enumerate;
+	ops->usb_device_enumerate_begin        = usb_device_enumerate_begin;
+	ops->usb_device_enumerate_poll         = usb_device_enumerate_poll;
 	ops->usb_device_class_send_max_lun     = usb_device_class_send_max_lun;
 	ops->usb_device_class_send_hid_report  = usb_device_class_send_hid_report;
 	ops->usb_device_get_suspended          = usb_device_get_suspended;
@@ -1661,5 +1733,6 @@ void usb_device_get_ops(usb_ops_t *ops)
 	ops->usb_device_ep1_out_reading_finish = usb_device_ep1_out_reading_finish;
 	ops->usb_device_ep1_in_write           = usb_device_ep1_in_write;
 	ops->usb_device_ep1_in_writing_finish  = usb_device_ep1_in_writing_finish;
+	ops->usb_device_ep1_poll               = usb_device_ep1_poll;
 }
 

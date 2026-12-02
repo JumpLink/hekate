@@ -395,6 +395,7 @@ extern u8 hid_report_descriptor_touch[];
 extern usb_desc_t usb_gadget_hid_jc_descriptors;
 extern usb_desc_t usb_gadget_hid_touch_descriptors;
 extern usb_desc_t usb_gadget_ums_descriptors;
+extern usb_desc_t usb_gadget_bench_descriptors;
 
 // All rings and EP context must be aligned to 0x10.
 typedef struct _xusbd_event_queues_t
@@ -1541,7 +1542,7 @@ static int _xusb_handle_get_descriptor(const usb_ctrl_setup_t *ctrl_setup)
 		break;
 	case USB_DESCRIPTOR_CONFIGURATION:
 		//! TODO USB3: Provide a super speed descriptor.
-		if (usbd_xotg->gadget == USB_GADGET_UMS)
+		if (USB_GADGET_IS_BULK(usbd_xotg->gadget))
 		{
 			if (usbd_xotg->port_speed == XUSB_HIGH_SPEED) // High speed. 512 bytes.
 			{
@@ -1799,7 +1800,7 @@ static int _xusbd_handle_ep0_control_transfer(usb_ctrl_setup_t *ctrl_setup)
 			size = sizeof(xusb_status_descriptor);
 			transmit_data = true;
 		}
-		else if (_bRequest == USB_REQUEST_GET_DESCRIPTOR && (_wValue >> 8) == USB_DESCRIPTOR_HID_REPORT && usbd_xotg->gadget >= USB_GADGET_HID_GAMEPAD)
+		else if (_bRequest == USB_REQUEST_GET_DESCRIPTOR && (_wValue >> 8) == USB_DESCRIPTOR_HID_REPORT && USB_GADGET_IS_HID(usbd_xotg->gadget))
 		{
 			if (usbd_xotg->gadget == USB_GADGET_HID_GAMEPAD)
 			{
@@ -1961,7 +1962,8 @@ static int _xusb_ep_operation(u32 tries)
 	return res;
 }
 
-int xusb_device_enumerate(usb_gadget_type gadget)
+// Attaches to the bus and returns without waiting for the host.
+int xusb_device_enumerate_begin(usb_gadget_type gadget)
 {
 	switch (gadget)
 	{
@@ -1973,6 +1975,9 @@ int xusb_device_enumerate(usb_gadget_type gadget)
 		break;
 	case USB_GADGET_HID_TOUCHPAD:
 		usbd_xotg->desc = &usb_gadget_hid_touch_descriptors;
+		break;
+	case USB_GADGET_BENCH:
+		usbd_xotg->desc = &usb_gadget_bench_descriptors;
 		break;
 	}
 
@@ -2012,11 +2017,33 @@ int xusb_device_enumerate(usb_gadget_type gadget)
 	usbd_xotg->wait_for_event_trb = XUSB_TRB_SETUP;
 	usbd_xotg->device_state       = XUSB_DEFAULT;
 
+	return USB_RES_OK;
+}
+
+// Returns USB_RES_OK while configured, USB_RES_PENDING while the host has not configured the device.
+int xusb_device_enumerate_poll()
+{
+	int res = _xusb_ep_operation(1);
+	if (res && res != USB_ERROR_TIMEOUT)
+		return res;
+
+	if (usbd_xotg->device_state == XUSB_CONFIGURED)
+		return USB_RES_OK;
+
+	return USB_RES_PENDING;
+}
+
+int xusb_device_enumerate(usb_gadget_type gadget)
+{
+	int res = xusb_device_enumerate_begin(gadget);
+	if (res)
+		return res;
+
 	// Timeout if cable or communication isn't started in 1.5 minutes.
 	u32 timer = get_tmr_ms() + 90000;
 	while (true)
 	{
-		int res = _xusb_ep_operation(USB_XFER_SYNCED_ENUM); // 2s timeout.
+		res = _xusb_ep_operation(USB_XFER_SYNCED_ENUM); // 2s timeout.
 		if (res && res != USB_ERROR_TIMEOUT)
 			return res;
 
@@ -2048,7 +2075,7 @@ int xusb_handle_ep0_ctrl_setup(u32 *data)
 	 * EP0 Control handling is done by normal ep operation in XUSB.
 	 * Here we handle the interface only, except if HID.
 	 */
-	if (usbd_xotg->gadget >= USB_GADGET_HID_GAMEPAD)
+	if (USB_GADGET_IS_HID(usbd_xotg->gadget) || usbd_xotg->gadget == USB_GADGET_BENCH)
 		_xusb_ep_operation(1);
 
 	if (usbd_xotg->intr_idle_req)
@@ -2185,6 +2212,22 @@ int xusb_device_ep1_in_writing_finish(u32 *pending_bytes, u32 sync_tries)
 	return res;
 }
 
+int xusb_device_ep1_poll(usb_dir_t dir, u32 *bytes)
+{
+	int res = _xusb_ep_operation(1);
+	if (res && res != USB_ERROR_TIMEOUT)
+		return res;
+
+	if (usbd_xotg->tx_count[dir])
+		return USB_RES_PENDING;
+
+	*bytes = usbd_xotg->tx_bytes[dir];
+	if (dir == USB_DIR_OUT)
+		bpmp_mmu_maintenance(BPMP_MMU_MAINT_INVALID_WAY, false);
+
+	return USB_RES_OK;
+}
+
 bool xusb_device_get_port_in_sleep()
 {
 	// Ejection heuristic.
@@ -2243,6 +2286,8 @@ void xusb_device_get_ops(usb_ops_t *ops)
 	ops->usbd_end                          = xusb_end;
 	ops->usb_device_init                   = xusb_device_init;
 	ops->usb_device_enumerate              = xusb_device_enumerate;
+	ops->usb_device_enumerate_begin        = xusb_device_enumerate_begin;
+	ops->usb_device_enumerate_poll         = xusb_device_enumerate_poll;
 	ops->usb_device_class_send_max_lun     = xusb_device_class_send_max_lun;
 	ops->usb_device_class_send_hid_report  = xusb_device_class_send_hid_report;
 	ops->usb_device_get_suspended          = xusb_device_get_port_in_sleep;
@@ -2253,4 +2298,5 @@ void xusb_device_get_ops(usb_ops_t *ops)
 	ops->usb_device_ep1_out_reading_finish = xusb_device_ep1_out_reading_finish;
 	ops->usb_device_ep1_in_write           = xusb_device_ep1_in_write;
 	ops->usb_device_ep1_in_writing_finish  = xusb_device_ep1_in_writing_finish;
+	ops->usb_device_ep1_poll               = xusb_device_ep1_poll;
 }

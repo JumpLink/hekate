@@ -2,6 +2,7 @@
  * Enhanced & eXtensible USB Device (EDCI & XDCI) driver for Tegra X1
  *
  * Copyright (c) 2019-2025 CTCaer
+ * Copyright (c) 2026 JumpLink
  *
  * This program is free software; you can redistribute it and/or modify it
  * under the terms and conditions of the GNU General Public License,
@@ -48,7 +49,11 @@ typedef enum _usb_gadget_type
 	USB_GADGET_UMS          = 0,
 	USB_GADGET_HID_GAMEPAD  = 1,
 	USB_GADGET_HID_TOUCHPAD = 2,
+	USB_GADGET_BENCH        = 3,
 } usb_gadget_type;
+
+#define USB_GADGET_IS_HID(g)  ((g) == USB_GADGET_HID_GAMEPAD || (g) == USB_GADGET_HID_TOUCHPAD)
+#define USB_GADGET_IS_BULK(g) ((g) == USB_GADGET_UMS || (g) == USB_GADGET_BENCH)
 
 typedef enum {
 	USB_DIR_OUT = 0,
@@ -137,6 +142,7 @@ typedef enum {
 
 typedef enum _usb_error_t
 {
+	USB_RES_PENDING      = -1, // Non-blocking calls: nothing finished yet.
 	USB_RES_OK           = 0,
 	USB_RES_BULK_RESET   = 1,
 
@@ -174,6 +180,8 @@ typedef struct _usb_ops_t
 	void (*usbd_end)(bool, bool);
 	int  (*usb_device_init)();
 	int  (*usb_device_enumerate)(usb_gadget_type);
+	int  (*usb_device_enumerate_begin)(usb_gadget_type);
+	int  (*usb_device_enumerate_poll)();
 
 	int  (*usb_device_class_send_max_lun)(u8);
 	int  (*usb_device_class_send_hid_report)(void *, u32);
@@ -183,6 +191,7 @@ typedef struct _usb_ops_t
 	int  (*usb_device_ep1_out_reading_finish)(u32 *, u32);
 	int  (*usb_device_ep1_in_write)(u8 *, u32, u32 *, u32);
 	int  (*usb_device_ep1_in_writing_finish)(u32 *, u32);
+	int  (*usb_device_ep1_poll)(usb_dir_t, u32 *);
 	bool (*usb_device_get_suspended)();
 	bool (*usb_device_get_port_in_sleep)();
 } usb_ops_t;
