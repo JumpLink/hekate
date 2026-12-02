@@ -302,6 +302,10 @@ static void _bench_run_action()
 		b_cfg->extra_cfg = 0;
 		for (u32 i = 0; i < sizeof(b_cfg->xt_str); i++)
 			b_cfg->xt_str[i] = 0;
+		// Clear all of id first: a longer id from an earlier r2p must not
+		// leave its tail behind and select another entry.
+		for (u32 i = 0; i < sizeof(b_cfg->id); i++)
+			b_cfg->id[i] = 0;
 		for (u32 i = 0; bench_boot_id[i] && i < BENCH_ID_MAX; i++)
 			b_cfg->id[i] = bench_boot_id[i];
 
